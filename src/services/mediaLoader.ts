@@ -108,28 +108,144 @@ export async function extractImageDataFromUrl(url: string, scale = 1): Promise<I
   return ctx.getImageData(0, 0, w, h);
 }
 
-/** Seek a video element to `time` and capture its frame as ImageData. */
-export async function extractVideoFrame(video: HTMLVideoElement, time: number, scale = 1): Promise<ImageData> {
-  const target = Math.max(0, Math.min(video.duration || 0, time));
-  if (Math.abs(video.currentTime - target) > 0.02) {
+/** Ensure a video element has decoded frame data before drawing. */
+export async function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4000): Promise<boolean> {
+  if (video.readyState >= 2 && video.videoWidth > 0) return true;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('canplay', onReady);
+      video.removeEventListener('error', onError);
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const onReady = () => finish(video.videoWidth > 0);
+    const onError = () => finish(false);
+    const timer = window.setTimeout(() => finish(video.videoWidth > 0), timeoutMs);
+    video.addEventListener('loadeddata', onReady, { once: true });
+    video.addEventListener('canplay', onReady, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    if (video.networkState === 0) video.load();
+  });
+}
+
+/** Seek a video element to `time` (if needed) and capture its frame as ImageData. */
+export async function extractVideoFrame(
+  video: HTMLVideoElement,
+  time: number,
+  scale = 1,
+  forceSeek = true
+): Promise<ImageData | null> {
+  const ready = await waitForVideoReady(video);
+  if (!ready || !video.videoWidth || !video.videoHeight) return null;
+
+  const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+  const target = duration > 0 ? Math.max(0, Math.min(duration - 0.01, time)) : 0;
+
+  if (forceSeek && Math.abs(video.currentTime - target) > 0.03) {
     await new Promise<void>((resolve) => {
-      const onSeeked = () => {
-        video.removeEventListener('seeked', onSeeked);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        video.removeEventListener('seeked', finish);
+        window.clearTimeout(timer);
         resolve();
       };
-      video.addEventListener('seeked', onSeeked);
-      video.currentTime = target;
-      setTimeout(resolve, 400);
+      const timer = window.setTimeout(finish, 600);
+      video.addEventListener('seeked', finish, { once: true });
+      try {
+        video.currentTime = target;
+      } catch {
+        finish();
+      }
     });
   }
-  const w = Math.max(1, Math.round((video.videoWidth || 640) * scale));
-  const h = Math.max(1, Math.round((video.videoHeight || 360) * scale));
+
+  const w = Math.max(1, Math.round(video.videoWidth * scale));
+  const h = Math.max(1, Math.round(video.videoHeight * scale));
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
   ctx.drawImage(video, 0, 0, w, h);
   return ctx.getImageData(0, 0, w, h);
+}
+
+/** Generate real decoded filmstrip thumbnails for a video URL without disturbing the active player element. */
+export async function extractVideoFilmstrip(srcUrl: string, count = 8): Promise<string[]> {
+  return new Promise<string[]>((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.src = srcUrl;
+
+    const cleanup = () => {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    };
+
+    const failTimer = window.setTimeout(() => {
+      cleanup();
+      resolve([]);
+    }, 6000);
+
+    v.onloadeddata = async () => {
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
+      const thumbs: string[] = [];
+      const w = 96;
+      const h = Math.max(36, Math.round((v.videoHeight / Math.max(1, v.videoWidth)) * w));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      if (!ctx) {
+        window.clearTimeout(failTimer);
+        cleanup();
+        resolve([]);
+        return;
+      }
+
+      for (let i = 0; i < count; i++) {
+        const t = (i / Math.max(1, count - 1)) * Math.max(0, dur - 0.05);
+        await new Promise<void>((res) => {
+          const timer = window.setTimeout(res, 500);
+          v.addEventListener(
+            'seeked',
+            () => {
+              window.clearTimeout(timer);
+              res();
+            },
+            { once: true }
+          );
+          try {
+            v.currentTime = t;
+          } catch {
+            window.clearTimeout(timer);
+            res();
+          }
+        });
+        ctx.drawImage(v, 0, 0, w, h);
+        thumbs.push(c.toDataURL('image/jpeg', 0.6));
+      }
+
+      window.clearTimeout(failTimer);
+      cleanup();
+      resolve(thumbs);
+    };
+
+    v.onerror = () => {
+      window.clearTimeout(failTimer);
+      cleanup();
+      resolve([]);
+    };
+  });
 }
 
 /** Full-resolution synchronous render for exports and thumbnails. */

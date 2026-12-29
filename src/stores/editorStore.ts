@@ -278,9 +278,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       savedStatus: 'unsaved',
       playheadTime: 0,
       isPlaying: false,
-      animation: asset.kind === 'video' && asset.duration
-        ? { ...s.animation, duration: asset.duration, startTime: 0, endTime: asset.duration, fps: asset.fps ?? 15 }
-        : s.animation,
+      timelineOpen: asset.kind === 'video' ? true : s.timelineOpen,
+      animation:
+        asset.kind === 'video' && asset.duration
+          ? {
+              ...s.animation,
+              duration: asset.duration,
+              startTime: 0,
+              endTime: asset.duration,
+              fps: asset.fps ?? 15,
+            }
+          : s.animation,
     })),
 
   setRendering: (isRendering, ms) => set((s) => ({ isRendering, renderMs: ms ?? s.renderMs })),

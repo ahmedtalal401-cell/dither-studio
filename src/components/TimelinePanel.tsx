@@ -6,13 +6,24 @@ import {
   Pause,
   Play,
   Repeat,
-  Square,
+  Rewind,
+  SkipBack,
+  SkipForward,
   Trash2,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { extractVideoFilmstrip } from '../services/mediaLoader';
 import { useEditorStore } from '../stores/editorStore';
 import type { EasingType } from '../types/studio';
+
+function formatTime(t: number): string {
+  const s = Math.max(0, t);
+  const mins = Math.floor(s / 60);
+  const secs = Math.floor(s % 60);
+  const hundredths = Math.floor((s - Math.floor(s)) * 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+}
 
 export function TimelinePanel() {
   const timelineOpen = useEditorStore((s) => s.timelineOpen);
@@ -35,12 +46,32 @@ export function TimelinePanel() {
   const clearKeyframes = useEditorStore((s) => s.clearKeyframes);
 
   const [selectedKfId, setSelectedKfId] = useState<string | null>(null);
+  const [filmstrip, setFilmstrip] = useState<string[]>([]);
   const rulerRef = useRef<HTMLDivElement>(null);
+
+  // Extract real decoded video thumbnails when a video is loaded
+  useEffect(() => {
+    if (!asset || asset.kind !== 'video') {
+      setFilmstrip([]);
+      return;
+    }
+    let alive = true;
+    setFilmstrip([]);
+    extractVideoFilmstrip(asset.srcUrl, 10).then((thumbs) => {
+      if (alive) setFilmstrip(thumbs);
+    });
+    return () => { alive = false; };
+  }, [asset]);
 
   if (!timelineOpen) return null;
 
   const duration = Math.max(0.5, animation.duration);
-  const step = 1 / Math.max(1, animation.fps);
+  const startT = Math.max(0, Math.min(duration, animation.startTime));
+  const endT = Math.max(startT + 0.1, Math.min(duration, animation.endTime || duration));
+  const fps = Math.max(1, animation.fps);
+  const frameStep = 1 / fps;
+  const currentFrame = Math.floor(playheadTime * fps);
+  const totalFrames = Math.max(1, Math.ceil(duration * fps));
   const selectedKf = keyframes.find((k) => k.id === selectedKfId);
 
   const tracksMap = new Map<string, { label: string; effectUid: string; paramKey: string; items: typeof keyframes }>();
@@ -79,7 +110,7 @@ export function TimelinePanel() {
   };
 
   const ticks = [];
-  const tickCount = Math.min(12, Math.max(4, Math.round(duration * 2)));
+  const tickCount = Math.min(10, Math.max(4, Math.round(duration)));
   for (let i = 0; i <= tickCount; i++) {
     ticks.push((i / tickCount) * duration);
   }
@@ -87,33 +118,38 @@ export function TimelinePanel() {
   return (
     <section
       className="ds-drawer-bottom studio-panel flex shrink-0 flex-col border-t select-none"
-      style={{
-        height: timelineHeight,
-        borderColor: 'var(--border-subtle)',
-      }}
+      style={{ height: timelineHeight, borderColor: 'var(--border-subtle)' }}
     >
       <div
         onMouseDown={handleResizeStart}
-        className="h-1 w-full cursor-ns-resize transition-colors hover:bg-[var(--accent)]"
+        className="h-1 w-full cursor-ns-resize transition-colors hover:bg-[var(--text-primary)]"
       />
 
-      {/* Transport Bar */}
+      {/* Clean Corporate Transport Bar */}
       <div
-        className="flex h-10 shrink-0 items-center justify-between gap-3 border-b px-4 text-[11px]"
+        className="flex h-10 shrink-0 items-center justify-between gap-3 border-b px-3 text-[11px]"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
-            onClick={() => { setIsPlaying(false); setPlayheadTime(0); }}
-            title="Stop"
+            onClick={() => { setIsPlaying(false); setPlayheadTime(startT); }}
+            title="Go to Start"
             className="ds-press p-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <Square className="h-3 w-3" />
+            <SkipBack className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setPlayheadTime(Math.max(0, playheadTime - step))}
+            onClick={() => setPlayheadTime(Math.max(0, playheadTime - 1))}
+            title="Rewind 1 second"
+            className="ds-press p-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <Rewind className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPlayheadTime(Math.max(0, playheadTime - frameStep))}
             title="Previous frame"
             className="ds-press p-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
@@ -123,14 +159,14 @@ export function TimelinePanel() {
             type="button"
             onClick={() => setIsPlaying(!isPlaying)}
             title="Play / Pause (Space)"
-            className="ds-press flex h-6 w-6 items-center justify-center cursor-pointer"
+            className="ds-press mx-1 flex h-6 w-7 items-center justify-center cursor-pointer"
             style={{ backgroundColor: 'var(--bg-active)', color: 'var(--bg-active-text)' }}
           >
             {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3 translate-x-[0.5px]" />}
           </button>
           <button
             type="button"
-            onClick={() => setPlayheadTime(Math.min(duration, playheadTime + step))}
+            onClick={() => setPlayheadTime(Math.min(duration, playheadTime + frameStep))}
             title="Next frame"
             className="ds-press p-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
           >
@@ -138,9 +174,17 @@ export function TimelinePanel() {
           </button>
           <button
             type="button"
+            onClick={() => { setIsPlaying(false); setPlayheadTime(endT); }}
+            title="Go to End"
+            className="ds-press p-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <SkipForward className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => updateAnimation({ loop: !animation.loop })}
             title="Loop"
-            className="ds-press p-1.5 cursor-pointer"
+            className="ds-press ml-1 p-1.5 cursor-pointer"
             style={{
               backgroundColor: animation.loop ? 'var(--bg-surface-strong)' : 'transparent',
               color: animation.loop ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -149,20 +193,42 @@ export function TimelinePanel() {
             <Repeat className="h-3.5 w-3.5" />
           </button>
 
-          <span className="ml-2 font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {playheadTime.toFixed(2)}s
-            <span style={{ color: 'var(--text-muted)' }}> / {duration.toFixed(2)}s</span>
+          <span className="ml-2.5 font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-primary)' }}>
+            {formatTime(playheadTime)}
+            <span style={{ color: 'var(--text-muted)' }}> / {formatTime(duration)} · F{currentFrame}/{totalFrames}</span>
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {/* Trim In / Out */}
+          <div className="hidden lg:flex items-center gap-1 border-r pr-2" style={{ borderColor: 'var(--border-subtle)' }}>
+            <button
+              type="button"
+              onClick={() => updateAnimation({ startTime: Math.min(playheadTime, endT - 0.1) })}
+              title="Set trim start to playhead"
+              className="ds-press border px-1.5 py-0.5 font-mono text-[10px] hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+            >
+              In {startT.toFixed(1)}s
+            </button>
+            <button
+              type="button"
+              onClick={() => updateAnimation({ endTime: Math.max(playheadTime, startT + 0.1) })}
+              title="Set trim end to playhead"
+              className="ds-press border px-1.5 py-0.5 font-mono text-[10px] hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+            >
+              Out {endT.toFixed(1)}s
+            </button>
+          </div>
+
           {selectedKf && (
-            <div className="flex items-center gap-1.5 border-r pr-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center gap-1 border-r pr-2" style={{ borderColor: 'var(--border-subtle)' }}>
               <select
                 value={selectedKf.easing}
                 onChange={(e) => updateKeyframeEasing(selectedKf.id, e.target.value as EasingType)}
-                className="rounded-md px-1.5 py-0.5 text-[10.5px] outline-none cursor-pointer"
-                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
+                className="border bg-transparent px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
               >
                 <option value="linear" style={{ backgroundColor: 'var(--bg-panel-solid)' }}>Linear</option>
                 <option value="ease-in" style={{ backgroundColor: 'var(--bg-panel-solid)' }}>Ease In</option>
@@ -172,16 +238,27 @@ export function TimelinePanel() {
               <button
                 type="button"
                 onClick={() => { deleteKeyframe(selectedKf.id); setSelectedKfId(null); }}
-                title="Delete keyframe"
-                className="ds-press rounded-md p-1 hover:bg-[var(--bg-hover)] cursor-pointer"
-                style={{ color: 'var(--danger)' }}
+                className="p-1 hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>
           )}
 
-          <label className="flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+          <select
+            aria-label="Playback speed"
+            value={animation.playbackSpeed}
+            onChange={(e) => updateAnimation({ playbackSpeed: Number(e.target.value) })}
+            className="border bg-transparent px-1.5 py-0.5 font-mono text-[10px] outline-none cursor-pointer"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+          >
+            <option value={0.5} style={{ backgroundColor: 'var(--bg-panel-solid)' }}>0.5×</option>
+            <option value={1} style={{ backgroundColor: 'var(--bg-panel-solid)' }}>1×</option>
+            <option value={1.5} style={{ backgroundColor: 'var(--bg-panel-solid)' }}>1.5×</option>
+            <option value={2} style={{ backgroundColor: 'var(--bg-panel-solid)' }}>2×</option>
+          </select>
+
+          <label className="hidden sm:flex items-center gap-1 font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
             FPS
             <input
               type="number"
@@ -189,24 +266,8 @@ export function TimelinePanel() {
               max={30}
               value={animation.fps}
               onChange={(e) => updateAnimation({ fps: Math.max(4, Math.min(30, Number(e.target.value) || 12)) })}
-              className="w-11 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums outline-none"
-              style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
-            />
-          </label>
-          <label className="flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-            Dur
-            <input
-              type="number"
-              min={0.5}
-              max={30}
-              step={0.5}
-              value={Number(animation.duration.toFixed(1))}
-              onChange={(e) => {
-                const d = Math.max(0.5, Math.min(30, Number(e.target.value) || 3));
-                updateAnimation({ duration: d, endTime: d });
-              }}
-              className="w-12 rounded-md px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums outline-none"
-              style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
+              className="w-10 border bg-transparent px-1 py-0.5 text-center tabular-nums outline-none"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
             />
           </label>
 
@@ -214,7 +275,7 @@ export function TimelinePanel() {
             <button
               type="button"
               onClick={clearKeyframes}
-              className="ds-press rounded-md px-2 py-1 text-[10.5px] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="px-1.5 py-0.5 text-[10px] hover:underline cursor-pointer"
               style={{ color: 'var(--text-muted)' }}
             >
               Clear
@@ -223,8 +284,8 @@ export function TimelinePanel() {
           <button
             type="button"
             onClick={() => setActiveModal('export')}
-            className="ds-press inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            className="ds-press inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-[0.04em] cursor-pointer"
+            style={{ backgroundColor: 'var(--bg-active)', color: 'var(--bg-active-text)' }}
           >
             <Film className="h-3 w-3" />
             Export
@@ -232,8 +293,7 @@ export function TimelinePanel() {
           <button
             type="button"
             onClick={() => setTimelineOpen(false)}
-            title="Collapse timeline"
-            className="ds-press rounded-full p-1 hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="p-1 hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
           >
             <X className="h-3.5 w-3.5" />
@@ -241,36 +301,37 @@ export function TimelinePanel() {
         </div>
       </div>
 
-      {/* Tracks & Ruler */}
+      {/* Tracks & Filmstrip */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="w-48 shrink-0 border-r" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div className="flex h-7 items-center border-b px-4 text-[10px] font-medium" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
-            Tracks
+        <div className="w-40 shrink-0 border-r" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex h-6 items-center border-b px-3 font-mono text-[9.5px] uppercase" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+            Track
           </div>
-          <div className="studio-scroll h-[calc(100%-28px)] overflow-y-auto">
+          <div className="studio-scroll h-[calc(100%-24px)] overflow-y-auto">
             {asset?.kind === 'video' && (
-              <div className="flex h-8 items-center truncate border-b px-4 text-[11px]" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+              <div className="flex h-12 items-center truncate border-b px-3 text-[11px] font-medium" style={{ borderColor: 'var(--border-subtle)' }}>
                 {asset.name}
               </div>
             )}
             {tracks.map((tr) => (
               <div
                 key={`${tr.effectUid}::${tr.paramKey}`}
-                className="flex h-8 items-center truncate border-b px-4 text-[11px]"
+                className="flex h-7 items-center truncate border-b px-3 text-[10.5px]"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
               >
                 {tr.label}
               </div>
             ))}
             {!tracks.length && asset?.kind !== 'video' && (
-              <div className="p-4 text-[10.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                Hover any slider in the Inspector and click the diamond to animate it.
+              <div className="p-3 text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                Use the diamond icon on any slider to keyframe.
               </div>
             )}
           </div>
         </div>
 
         <div className="relative min-w-0 flex-1 overflow-hidden">
+          {/* Interactive Ruler */}
           <div
             ref={rulerRef}
             onMouseDown={(e) => {
@@ -283,28 +344,65 @@ export function TimelinePanel() {
               window.addEventListener('mousemove', onMove);
               window.addEventListener('mouseup', onUp);
             }}
-            className="relative h-7 cursor-ew-resize border-b"
+            className="relative h-6 cursor-ew-resize border-b"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             {ticks.map((t, i) => (
               <div
                 key={i}
-                className="absolute bottom-0 top-0 flex items-center pl-1.5 font-mono text-[9.5px] tabular-nums"
+                className="absolute bottom-0 top-0 flex items-center pl-1 font-mono text-[9px] tabular-nums"
                 style={{ left: `${(t / duration) * 100}%`, color: 'var(--text-muted)' }}
               >
-                <span>{t.toFixed(1)}s</span>
+                {t.toFixed(1)}s
               </div>
             ))}
           </div>
 
-          <div className="studio-scroll relative h-[calc(100%-28px)] overflow-y-auto">
+          <div
+            className="studio-scroll relative h-[calc(100%-24px)] overflow-y-auto"
+            onMouseDown={(e) => {
+              if ((e.target as HTMLElement).closest('button')) return;
+              scrubFromClientX(e.clientX);
+            }}
+          >
+            {/* Trim shading outside In / Out */}
+            {startT > 0.02 && (
+              <div
+                className="pointer-events-none absolute bottom-0 left-0 top-0 z-[5] bg-black/55"
+                style={{ width: `${(startT / duration) * 100}%` }}
+              />
+            )}
+            {endT < duration - 0.02 && (
+              <div
+                className="pointer-events-none absolute bottom-0 right-0 top-0 z-[5] bg-black/55"
+                style={{ width: `${((duration - endT) / duration) * 100}%` }}
+              />
+            )}
+
+            {/* Real video filmstrip */}
             {asset?.kind === 'video' && (
-              <div className="flex h-8 items-center border-b px-1" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div className="h-5 w-full rounded-md" style={{ backgroundColor: 'var(--accent-soft)' }} />
+              <div className="flex h-12 w-full overflow-hidden border-b" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                {filmstrip.length > 0 ? (
+                  filmstrip.map((src, i) => (
+                    <img
+                      key={i}
+                      src={src}
+                      alt={`Frame ${i + 1}`}
+                      draggable={false}
+                      className="h-full min-w-0 flex-1 object-cover border-r grayscale opacity-90"
+                      style={{ borderColor: 'rgba(0,0,0,0.4)' }}
+                    />
+                  ))
+                ) : (
+                  <div className="flex h-full w-full items-center px-3 font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Loading video filmstrip…
+                  </div>
+                )}
               </div>
             )}
+
             {tracks.map((tr) => (
-              <div key={`${tr.effectUid}::${tr.paramKey}`} className="relative h-8 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div key={`${tr.effectUid}::${tr.paramKey}`} className="relative h-7 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
                 {tr.items.map((kf) => (
                   <button
                     key={kf.id}
@@ -317,22 +415,22 @@ export function TimelinePanel() {
                     className="ds-press absolute top-1/2 -translate-x-1/2 -translate-y-1/2 cursor-pointer"
                     style={{
                       left: `${(kf.time / duration) * 100}%`,
-                      color: kf.id === selectedKfId ? 'var(--accent)' : 'var(--text-primary)',
+                      color: kf.id === selectedKfId ? 'var(--text-primary)' : 'var(--text-secondary)',
                     }}
                   >
-                    <Diamond className="h-3.5 w-3.5" fill="currentColor" />
+                    <Diamond className="h-3 w-3" fill="currentColor" />
                   </button>
                 ))}
               </div>
             ))}
           </div>
 
-          {/* Playhead */}
+          {/* Razor Playhead */}
           <div
             className="pointer-events-none absolute bottom-0 top-0 z-10 w-[1.5px]"
             style={{
               left: `${(playheadTime / duration) * 100}%`,
-              backgroundColor: 'var(--accent)',
+              backgroundColor: 'var(--text-primary)',
             }}
           />
         </div>

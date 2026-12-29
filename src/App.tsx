@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CentralCanvas } from './components/CentralCanvas';
 import { ExportModal } from './components/ExportModal';
 import { HelpModal } from './components/HelpModal';
@@ -53,6 +53,10 @@ export default function App() {
   const workerRef = useRef<Worker | null>(null);
   const jobIdRef = useRef(0);
   const renderStartRef = useRef(0);
+  const [videoReadyTick, setVideoReadyTick] = useState(0);
+  const handleVideoReady = useCallback(() => {
+    setVideoReadyTick((t) => t + 1);
+  }, []);
 
   // Sync theme attribute on mount/change
   useEffect(() => {
@@ -120,8 +124,9 @@ export default function App() {
     if (!a) return null;
     if (a.kind === 'video') {
       const video = videoRef.current;
-      if (!video || !video.videoWidth) return null;
-      return extractVideoFrame(video, useEditorStore.getState().playheadTime, scale);
+      if (!video) return null;
+      // During live playback, pull directly from the actively playing element without seeking
+      return extractVideoFrame(video, useEditorStore.getState().playheadTime, scale, !useEditorStore.getState().isPlaying);
     }
     if (
       sourceCacheRef.current &&
@@ -189,38 +194,69 @@ export default function App() {
       } catch {
         setRendering(false);
       }
-    }, isPlaying ? 0 : 28);
+    }, isPlaying ? 0 : 24);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [asset, stack, palette, keyframes, playheadTime, previewScale, isPlaying, getPreviewSourceData, setRendering]);
+  }, [asset, stack, palette, keyframes, playheadTime, previewScale, isPlaying, videoReadyTick, getPreviewSourceData, setRendering]);
 
-  // Animation / video playback loop
+  // Animation / native video playback loop
   useEffect(() => {
-    if (!isPlaying) return;
+    const video = videoRef.current;
+    const activeAsset = useEditorStore.getState().asset;
+    if (!isPlaying) {
+      if (video && !video.paused) video.pause();
+      return;
+    }
+
     let raf = 0;
     let lastTs = performance.now();
+
+    if (activeAsset?.kind === 'video' && video) {
+      const st = useEditorStore.getState();
+      video.playbackRate = Math.max(0.25, Math.min(4, st.animation.playbackSpeed));
+      if (video.currentTime < st.animation.startTime || video.currentTime >= (st.animation.endTime || st.animation.duration)) {
+        try { video.currentTime = st.animation.startTime; } catch { /* ignore */ }
+      }
+      video.play().catch(() => { /* ignore autoplay block */ });
+    }
+
     const tick = (ts: number) => {
       const dt = Math.min(0.1, (ts - lastTs) / 1000);
       lastTs = ts;
       const st = useEditorStore.getState();
-      const fps = Math.max(1, st.animation.fps);
-      const next = st.playheadTime + dt * st.animation.playbackSpeed;
-      const maxT = Math.max(0.1, st.animation.endTime || st.animation.duration);
-      if (next >= maxT) {
-        if (st.animation.loop) {
-          st.setPlayheadTime(st.animation.startTime);
+      const startT = Math.max(0, st.animation.startTime);
+      const maxT = Math.max(startT + 0.1, st.animation.endTime || st.animation.duration);
+
+      if (st.asset?.kind === 'video' && video) {
+        video.playbackRate = Math.max(0.25, Math.min(4, st.animation.playbackSpeed));
+        const cur = video.currentTime;
+        if (cur >= maxT || video.ended) {
+          if (st.animation.loop) {
+            try { video.currentTime = startT; } catch { /* ignore */ }
+            video.play().catch(() => {});
+            st.setPlayheadTime(startT);
+          } else {
+            video.pause();
+            st.setPlayheadTime(maxT);
+            st.setIsPlaying(false);
+            return;
+          }
         } else {
-          st.setPlayheadTime(maxT);
-          st.setIsPlaying(false);
-          return;
+          st.setPlayheadTime(cur);
         }
       } else {
-        // Throttle to target animation fps cleanly
-        if (Math.floor(next * fps) !== Math.floor(st.playheadTime * fps) || dt > 1 / fps) {
-          st.setPlayheadTime(next);
+        const next = st.playheadTime + dt * st.animation.playbackSpeed;
+        if (next >= maxT) {
+          if (st.animation.loop) {
+            st.setPlayheadTime(startT);
+          } else {
+            st.setPlayheadTime(maxT);
+            st.setIsPlaying(false);
+            return;
+          }
         } else {
           st.setPlayheadTime(next);
         }
@@ -228,7 +264,10 @@ export default function App() {
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (video && !video.paused) video.pause();
+    };
   }, [isPlaying]);
 
   // Full-resolution render helper for Export & Clipboard
@@ -237,19 +276,21 @@ export default function App() {
     if (!st.asset) return null;
     const src =
       st.asset.kind === 'video' && videoRef.current
-        ? await extractVideoFrame(videoRef.current, st.playheadTime, 1)
+        ? await extractVideoFrame(videoRef.current, st.playheadTime, 1, true)
         : await extractImageDataFromUrl(st.asset.srcUrl, 1);
+    if (!src) return null;
     return renderFullResolution(src, st.stack, st.palette.colors, st.keyframes, st.playheadTime);
   }, []);
 
   const getSourceFrameAtTime = useCallback(async (time: number): Promise<ImageData> => {
     const st = useEditorStore.getState();
     if (!st.asset) throw new Error('No media loaded');
-    // Cap animation frame dimension mildly only if huge to keep GIF/WebM memory safe
     const maxDim = 960;
     const scale = Math.min(1, maxDim / Math.max(st.asset.width, st.asset.height));
     if (st.asset.kind === 'video' && videoRef.current) {
-      return extractVideoFrame(videoRef.current, time, scale);
+      const frame = await extractVideoFrame(videoRef.current, time, scale, true);
+      if (!frame) throw new Error('Could not read video frame.');
+      return frame;
     }
     return extractImageDataFromUrl(st.asset.srcUrl, scale);
   }, []);
@@ -436,6 +477,7 @@ export default function App() {
             onFilesDrop={handleFiles}
             onImportClick={() => fileInputRef.current?.click()}
             onFitCanvas={fitCanvas}
+            onVideoReady={handleVideoReady}
           />
           <TimelinePanel />
         </div>

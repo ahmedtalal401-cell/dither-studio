@@ -28,7 +28,6 @@ const TABS: Array<{ id: LeftTab; label: string }> = [
   { id: 'effects', label: 'FX' },
   { id: 'stack', label: 'Stack' },
   { id: 'palettes', label: 'Color' },
-  { id: 'presets', label: 'Presets' },
   { id: 'assets', label: 'Media' },
   { id: 'batch', label: 'Batch' },
 ];
@@ -103,7 +102,7 @@ export function LeftSidebar({ onImportClick, getSourceImageData }: LeftSidebarPr
         style={{ borderColor: 'var(--border-subtle)' }}
       >
         {TABS.map(({ id, label }) => {
-          const active = leftTab === id;
+          const active = leftTab === id || (id === 'effects' && leftTab === 'presets');
           return (
             <button
               key={id}
@@ -130,6 +129,24 @@ export function LeftSidebar({ onImportClick, getSourceImageData }: LeftSidebarPr
         {/* EFFECTS */}
         {leftTab === 'effects' && (
           <div className="space-y-3">
+            <div className="flex items-center gap-3 border-b pb-2 text-[10.5px]" style={{ borderColor: 'var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => setLeftTab('effects')}
+                className="font-semibold underline underline-offset-4 cursor-pointer"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Algorithms
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeftTab('presets')}
+                className="transition-colors hover:opacity-80 cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Presets
+              </button>
+            </div>
             <div className="relative border-b" style={{ borderColor: 'var(--border-subtle)' }}>
               <Search className="pointer-events-none absolute left-0 top-1/2 h-3 w-3 -translate-y-1/2 opacity-40" />
               <input
@@ -308,6 +325,24 @@ export function LeftSidebar({ onImportClick, getSourceImageData }: LeftSidebarPr
         {/* PRESETS */}
         {leftTab === 'presets' && (
           <div className="space-y-3">
+            <div className="flex items-center gap-3 border-b pb-2 text-[10.5px]" style={{ borderColor: 'var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => setLeftTab('effects')}
+                className="transition-colors hover:opacity-80 cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Algorithms
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeftTab('presets')}
+                className="font-semibold underline underline-offset-4 cursor-pointer"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Presets
+              </button>
+            </div>
             <div className="space-y-2 border-b pb-3" style={{ borderColor: 'var(--border-subtle)' }}>
               <input
                 type="text"

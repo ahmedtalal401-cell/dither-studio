@@ -19,6 +19,7 @@ interface CentralCanvasProps {
   onFilesDrop: (files: FileList) => void;
   onImportClick: () => void;
   onFitCanvas: () => void;
+  onVideoReady: () => void;
 }
 
 export function CentralCanvas({
@@ -28,6 +29,7 @@ export function CentralCanvas({
   onFilesDrop,
   onImportClick,
   onFitCanvas,
+  onVideoReady,
 }: CentralCanvasProps) {
   const asset = useEditorStore((s) => s.asset);
   const canvas = useEditorStore((s) => s.canvas);
@@ -120,13 +122,18 @@ export function CentralCanvas({
       }}
       onDrop={handleDrop}
     >
+      {/* Mounted off-screen (never display:none) so browsers decode frames immediately */}
       <video
+        key={asset?.kind === 'video' ? asset.srcUrl : 'no-video'}
         ref={videoRef}
         src={asset?.kind === 'video' ? asset.srcUrl : undefined}
         muted
         playsInline
-        crossOrigin="anonymous"
-        className="hidden"
+        preload="auto"
+        onLoadedData={onVideoReady}
+        onCanPlay={onVideoReady}
+        onSeeked={onVideoReady}
+        className="pointer-events-none fixed -left-[9999px] top-0 h-px w-px opacity-0"
       />
 
       {/* Unobstructed Gallery Canvas */}
