@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   copyImageDataToClipboard,
   exportAnimatedGif,
+  exportMp4Animation,
   exportPngSequenceZip,
   exportSingleImage,
   exportWebMAnimation,
@@ -25,6 +26,7 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
   const palette = useEditorStore((s) => s.palette);
   const keyframes = useEditorStore((s) => s.keyframes);
   const animation = useEditorStore((s) => s.animation);
+  const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
   const toast = useEditorStore((s) => s.toast);
 
   const [opts, setOpts] = useState<ExportOptions>({
@@ -45,6 +47,8 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
     svgColor: '#111111',
     gifFps: animation.fps,
     gifLoop: animation.loop,
+    stillsFormat: 'png',
+    useFullVideoRange: true,
   });
 
   const [busy, setBusy] = useState(false);
@@ -54,6 +58,7 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
 
   useEffect(() => {
     if (activeModal !== 'export') return;
+    setIsPlaying(false);
     const baseW = asset?.width ?? 1200;
     const baseH = asset?.height ?? 900;
     setOpts((prev) => ({
@@ -63,6 +68,7 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
       filename: projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'dither-studio',
       gifFps: animation.fps,
       gifLoop: animation.loop,
+      format: asset?.kind === 'video' && prev.format === 'png' ? 'mp4' : prev.format,
     }));
 
     let mounted = true;
@@ -76,11 +82,14 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
       setPreviewUrl(c.toDataURL('image/png'));
     })();
     return () => { mounted = false; };
-  }, [activeModal, asset, projectName, animation.fps, animation.loop, getFullResRendered]);
+  }, [activeModal, asset, projectName, animation.fps, animation.loop, getFullResRendered, setIsPlaying]);
 
   if (activeModal !== 'export') return null;
 
-  const isAnim = opts.format === 'gif' || opts.format === 'webm' || opts.format === 'png-sequence';
+  const isAnim = opts.format === 'mp4' || opts.format === 'gif' || opts.format === 'webm' || opts.format === 'png-sequence';
+  const rangeStart = opts.useFullVideoRange ? 0 : animation.startTime;
+  const rangeEnd = opts.useFullVideoRange ? animation.duration : animation.endTime;
+  const estFrames = Math.max(1, Math.round(Math.max(0.1, rangeEnd - rangeStart) * opts.gifFps));
   const baseW = asset?.width ?? 1200;
   const baseH = asset?.height ?? 900;
   const aspect = baseW / Math.max(1, baseH);
@@ -91,14 +100,28 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
     cancelRef.current = false;
     try {
       if (isAnim) {
-        if (opts.format === 'gif') {
+        if (opts.format === 'mp4') {
+          const blob = await exportMp4Animation(
+            getSourceFrameAtTime,
+            stack,
+            palette.colors,
+            keyframes,
+            rangeStart,
+            rangeEnd,
+            opts.gifFps,
+            setProgress,
+            () => cancelRef.current
+          );
+          triggerBlobDownload(blob, `${opts.filename}.mp4`);
+          toast('Exported MP4 video', 'success');
+        } else if (opts.format === 'gif') {
           const blob = await exportAnimatedGif(
             getSourceFrameAtTime,
             stack,
             palette.colors,
             keyframes,
-            animation.startTime,
-            animation.endTime,
+            rangeStart,
+            rangeEnd,
             opts.gifFps,
             opts.gifLoop,
             setProgress,
@@ -112,8 +135,8 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
             stack,
             palette.colors,
             keyframes,
-            animation.startTime,
-            animation.endTime,
+            rangeStart,
+            rangeEnd,
             opts.gifFps,
             setProgress,
             () => cancelRef.current
@@ -121,20 +144,23 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
           triggerBlobDownload(blob, `${opts.filename}.webm`);
           toast('Exported WebM video', 'success');
         } else {
+          const imgFmt = opts.stillsFormat ?? 'png';
           const blob = await exportPngSequenceZip(
             getSourceFrameAtTime,
             stack,
             palette.colors,
             keyframes,
-            animation.startTime,
-            animation.endTime,
+            rangeStart,
+            rangeEnd,
             opts.gifFps,
             opts.filename,
             setProgress,
-            () => cancelRef.current
+            () => cancelRef.current,
+            imgFmt,
+            opts.quality
           );
-          triggerBlobDownload(blob, `${opts.filename}-frames.zip`);
-          toast('Exported PNG sequence ZIP', 'success');
+          triggerBlobDownload(blob, `${opts.filename}-stills.zip`);
+          toast(`Exported ${estFrames} ${imgFmt.toUpperCase()} stills ZIP`, 'success');
         }
       } else {
         const rendered = await getFullResRendered();
@@ -219,20 +245,20 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
 
             <div className="space-y-1">
               <span style={{ color: 'var(--text-secondary)' }}>Format</span>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['png', 'jpeg', 'webp', 'bmp', 'svg', 'gif', 'webm', 'png-sequence'] as const).map((fmt) => (
+              <div className="grid grid-cols-3 gap-1">
+                {(['png', 'jpeg', 'webp', 'bmp', 'svg', 'gif', 'mp4', 'webm', 'png-sequence'] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"
                     onClick={() => setOpts({ ...opts, format: fmt })}
-                    className="rounded border py-1 text-[11px] font-medium uppercase cursor-pointer"
+                    className="border py-1.5 text-[10.5px] font-medium uppercase tracking-[0.04em] cursor-pointer transition-colors"
                     style={{
-                      backgroundColor: opts.format === fmt ? 'var(--accent)' : 'var(--bg-surface)',
-                      borderColor: opts.format === fmt ? 'var(--accent)' : 'var(--border-subtle)',
-                      color: opts.format === fmt ? 'var(--accent-text)' : 'var(--text-secondary)',
+                      backgroundColor: opts.format === fmt ? 'var(--bg-active)' : 'var(--bg-surface)',
+                      borderColor: opts.format === fmt ? 'var(--bg-active)' : 'var(--border-subtle)',
+                      color: opts.format === fmt ? 'var(--bg-active-text)' : 'var(--text-secondary)',
                     }}
                   >
-                    {fmt === 'png-sequence' ? 'ZIP' : fmt}
+                    {fmt === 'png-sequence' ? 'Stills ZIP' : fmt}
                   </button>
                 ))}
               </div>
@@ -349,19 +375,70 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
             )}
 
             {isAnim && (
-              <div className="space-y-2.5 rounded border p-2.5" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
-                <div className="text-[11px] font-semibold">
-                  {opts.format === 'gif' ? 'Animated GIF Encoding' : opts.format === 'webm' ? 'WebM Video Encoding' : 'PNG Sequence ZIP'}
+              <div className="space-y-2.5 border p-2.5" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                <div className="text-[11px] font-semibold uppercase tracking-[0.04em]">
+                  {opts.format === 'mp4'
+                    ? 'MP4 Video (H.264)'
+                    : opts.format === 'gif'
+                    ? 'Animated GIF'
+                    : opts.format === 'webm'
+                    ? 'WebM Video'
+                    : 'Video Stills Archive (ZIP)'}
                 </div>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Range: {animation.startTime.toFixed(1)}s – {animation.endTime.toFixed(1)}s ({Math.max(2, Math.round((animation.endTime - animation.startTime) * opts.gifFps))} frames)
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setOpts({ ...opts, useFullVideoRange: true })}
+                    className="flex-1 border py-1 text-[10.5px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: opts.useFullVideoRange ? 'var(--bg-active)' : 'transparent',
+                      borderColor: opts.useFullVideoRange ? 'var(--bg-active)' : 'var(--border-subtle)',
+                      color: opts.useFullVideoRange ? 'var(--bg-active-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Full Video
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpts({ ...opts, useFullVideoRange: false })}
+                    className="flex-1 border py-1 text-[10.5px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: !opts.useFullVideoRange ? 'var(--bg-active)' : 'transparent',
+                      borderColor: !opts.useFullVideoRange ? 'var(--bg-active)' : 'var(--border-subtle)',
+                      color: !opts.useFullVideoRange ? 'var(--bg-active-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Trim ({animation.startTime.toFixed(1)}–{animation.endTime.toFixed(1)}s)
+                  </button>
+                </div>
+                <div className="font-mono text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {rangeStart.toFixed(1)}s – {rangeEnd.toFixed(1)}s · {estFrames} frames
                 </div>
                 <label className="block space-y-0.5">
                   <span style={{ color: 'var(--text-secondary)' }}>Frame Rate: {opts.gifFps} FPS</span>
-                  <input type="range" className="studio-slider" min={4} max={24} value={opts.gifFps} onChange={(e) => setOpts({ ...opts, gifFps: Number(e.target.value) })} />
+                  <input type="range" className="studio-slider" min={1} max={30} value={opts.gifFps} onChange={(e) => setOpts({ ...opts, gifFps: Number(e.target.value) })} />
                 </label>
+                {opts.format === 'png-sequence' && (
+                  <div className="flex gap-1">
+                    {(['png', 'jpeg'] as const).map((sf) => (
+                      <button
+                        key={sf}
+                        type="button"
+                        onClick={() => setOpts({ ...opts, stillsFormat: sf })}
+                        className="flex-1 border py-1 text-[10.5px] font-medium uppercase cursor-pointer"
+                        style={{
+                          backgroundColor: (opts.stillsFormat ?? 'png') === sf ? 'var(--bg-active)' : 'transparent',
+                          borderColor: (opts.stillsFormat ?? 'png') === sf ? 'var(--bg-active)' : 'var(--border-subtle)',
+                          color: (opts.stillsFormat ?? 'png') === sf ? 'var(--bg-active-text)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {sf === 'png' ? 'PNG (Lossless)' : 'JPG (Compact)'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {opts.format === 'gif' && (
-                  <label className="flex items-center gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={opts.gifLoop} onChange={(e) => setOpts({ ...opts, gifLoop: e.target.checked })} />
                     <span>Infinite Loop</span>
                   </label>
@@ -383,12 +460,12 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
 
             {busy && (
               <div className="space-y-1">
-                <div className="h-2 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                  <div className="h-full transition-all" style={{ width: `${Math.round(progress * 100)}%`, backgroundColor: 'var(--accent)' }} />
+                <div className="h-1.5 w-full overflow-hidden" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  <div className="h-full transition-all" style={{ width: `${Math.round(progress * 100)}%`, backgroundColor: 'var(--text-primary)' }} />
                 </div>
                 <div className="flex justify-between text-[11px] font-mono">
                   <span>Encoding {Math.round(progress * 100)}%…</span>
-                  <button type="button" onClick={() => { cancelRef.current = true; }} style={{ color: 'var(--danger)' }} className="cursor-pointer">
+                  <button type="button" onClick={() => { cancelRef.current = true; }} className="underline cursor-pointer">
                     Cancel
                   </button>
                 </div>
@@ -414,7 +491,7 @@ export function ExportModal({ getFullResRendered, getSourceFrameAtTime }: Export
             style={{ backgroundColor: 'var(--bg-active)', color: 'var(--bg-active-text)' }}
           >
             <Download className="h-3.5 w-3.5" />
-            {busy ? 'Exporting…' : `Download ${opts.format === 'png-sequence' ? 'ZIP' : opts.format.toUpperCase()}`}
+            {busy ? 'Exporting…' : `Download ${opts.format === 'png-sequence' ? 'Stills ZIP' : opts.format.toUpperCase()}`}
           </button>
         </div>
       </div>

@@ -113,6 +113,41 @@ export const BUILTIN_PALETTES: Palette[] = [
     builtin: true,
     colors: ['#18161a', '#c92a2a', '#f2ece1'],
   },
+  {
+    id: 'pal-gameboy-dmg',
+    name: 'Game Boy DMG',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'],
+  },
+  {
+    id: 'pal-nokia-3310',
+    name: 'Nokia 3310',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#1d2614', '#98ab7e'],
+  },
+  {
+    id: 'pal-sega-genesis',
+    name: 'Sega Genesis',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#0a0a14', '#223e94', '#cc2936', '#e8b634', '#28a866', '#62b6e6', '#f2f2f5'],
+  },
+  {
+    id: 'pal-newsprint',
+    name: 'Newsprint',
+    category: 'Print',
+    builtin: true,
+    colors: ['#1a1917', '#e5dfd2'],
+  },
+  {
+    id: 'pal-mac-1bit',
+    name: 'Macintosh 1-Bit',
+    category: 'Classic',
+    builtin: true,
+    colors: ['#000000', '#f7f7f4'],
+  },
 ];
 
-export const DEFAULT_PALETTE: Palette = BUILTIN_PALETTES[4]; // Handheld Sage or let's pick Vintage Paper? Let's use Arcade / Warm Sunset or Mono!
+export const DEFAULT_PALETTE: Palette = BUILTIN_PALETTES[0];

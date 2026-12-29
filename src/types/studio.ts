@@ -163,7 +163,7 @@ export interface HistorySnapshot {
 }
 
 export interface ExportOptions {
-  format: 'png' | 'jpeg' | 'webp' | 'bmp' | 'svg' | 'gif' | 'webm' | 'png-sequence';
+  format: 'png' | 'jpeg' | 'webp' | 'bmp' | 'svg' | 'gif' | 'mp4' | 'webm' | 'png-sequence';
   width: number;
   height: number;
   keepAspect: boolean;
@@ -180,6 +180,8 @@ export interface ExportOptions {
   svgColor: string;
   gifFps: number;
   gifLoop: boolean;
+  stillsFormat?: 'png' | 'jpeg';
+  useFullVideoRange?: boolean;
 }
 
 export interface BatchItem {

@@ -49,7 +49,7 @@ export function TimelinePanel() {
   const [filmstrip, setFilmstrip] = useState<string[]>([]);
   const rulerRef = useRef<HTMLDivElement>(null);
 
-  // Extract real decoded video thumbnails when a video is loaded
+  // Extract lightweight video thumbnails after giving the main player decoder priority
   useEffect(() => {
     if (!asset || asset.kind !== 'video') {
       setFilmstrip([]);
@@ -57,10 +57,15 @@ export function TimelinePanel() {
     }
     let alive = true;
     setFilmstrip([]);
-    extractVideoFilmstrip(asset.srcUrl, 10).then((thumbs) => {
-      if (alive) setFilmstrip(thumbs);
-    });
-    return () => { alive = false; };
+    const timer = window.setTimeout(() => {
+      extractVideoFilmstrip(asset.srcUrl, 6, () => !alive).then((thumbs) => {
+        if (alive) setFilmstrip(thumbs);
+      });
+    }, 280);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
   }, [asset]);
 
   if (!timelineOpen) return null;

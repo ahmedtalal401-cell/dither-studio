@@ -108,6 +108,43 @@ export async function extractImageDataFromUrl(url: string, scale = 1): Promise<I
   return ctx.getImageData(0, 0, w, h);
 }
 
+// Reusable offscreen scratch canvas to avoid allocating a DOM canvas per video frame
+let _scratchCanvas: HTMLCanvasElement | null = null;
+let _scratchCtx: CanvasRenderingContext2D | null = null;
+
+function getScratchContext(w: number, h: number): CanvasRenderingContext2D | null {
+  if (!_scratchCanvas) {
+    _scratchCanvas = document.createElement('canvas');
+    _scratchCtx = _scratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (_scratchCanvas.width !== w || _scratchCanvas.height !== h) {
+    _scratchCanvas.width = w;
+    _scratchCanvas.height = h;
+  }
+  return _scratchCtx;
+}
+
+/**
+ * Synchronous zero-seek video frame capture for real-time playback loops.
+ * Returns null if the video does not currently have decoded frame data.
+ */
+export function captureVideoFrameSync(
+  video: HTMLVideoElement,
+  scale = 1
+): ImageData | null {
+  if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+  const w = Math.max(1, Math.round(video.videoWidth * scale));
+  const h = Math.max(1, Math.round(video.videoHeight * scale));
+  const ctx = getScratchContext(w, h);
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(video, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h);
+  } catch {
+    return null;
+  }
+}
+
 /** Ensure a video element has decoded frame data before drawing. */
 export async function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4000): Promise<boolean> {
   if (video.readyState >= 2 && video.videoWidth > 0) return true;
@@ -155,7 +192,7 @@ export async function extractVideoFrame(
         window.clearTimeout(timer);
         resolve();
       };
-      const timer = window.setTimeout(finish, 600);
+      const timer = window.setTimeout(finish, 450);
       video.addEventListener('seeked', finish, { once: true });
       try {
         video.currentTime = target;
@@ -165,27 +202,30 @@ export async function extractVideoFrame(
     });
   }
 
-  const w = Math.max(1, Math.round(video.videoWidth * scale));
-  const h = Math.max(1, Math.round(video.videoHeight * scale));
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  if (!ctx) return null;
-  ctx.drawImage(video, 0, 0, w, h);
-  return ctx.getImageData(0, 0, w, h);
+  return captureVideoFrameSync(video, scale);
 }
 
-/** Generate real decoded filmstrip thumbnails for a video URL without disturbing the active player element. */
-export async function extractVideoFilmstrip(srcUrl: string, count = 8): Promise<string[]> {
+/** Generate lightweight decoded filmstrip thumbnails without contending with the active player. */
+export async function extractVideoFilmstrip(
+  srcUrl: string,
+  count = 6,
+  isCancelled?: () => boolean
+): Promise<string[]> {
   return new Promise<string[]>((resolve) => {
+    if (isCancelled?.()) {
+      resolve([]);
+      return;
+    }
     const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
-    v.preload = 'auto';
+    v.preload = 'metadata';
     v.src = srcUrl;
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       v.pause();
       v.removeAttribute('src');
       v.load();
@@ -196,11 +236,17 @@ export async function extractVideoFilmstrip(srcUrl: string, count = 8): Promise<
       resolve([]);
     }, 6000);
 
-    v.onloadeddata = async () => {
+    v.onloadedmetadata = async () => {
+      if (isCancelled?.()) {
+        window.clearTimeout(failTimer);
+        cleanup();
+        resolve([]);
+        return;
+      }
       const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
       const thumbs: string[] = [];
-      const w = 96;
-      const h = Math.max(36, Math.round((v.videoHeight / Math.max(1, v.videoWidth)) * w));
+      const w = 64;
+      const h = Math.max(28, Math.round((v.videoHeight / Math.max(1, v.videoWidth)) * w));
       const c = document.createElement('canvas');
       c.width = w;
       c.height = h;
@@ -213,9 +259,15 @@ export async function extractVideoFilmstrip(srcUrl: string, count = 8): Promise<
       }
 
       for (let i = 0; i < count; i++) {
+        if (isCancelled?.()) {
+          window.clearTimeout(failTimer);
+          cleanup();
+          resolve([]);
+          return;
+        }
         const t = (i / Math.max(1, count - 1)) * Math.max(0, dur - 0.05);
         await new Promise<void>((res) => {
-          const timer = window.setTimeout(res, 500);
+          const timer = window.setTimeout(res, 450);
           v.addEventListener(
             'seeked',
             () => {
@@ -231,8 +283,10 @@ export async function extractVideoFilmstrip(srcUrl: string, count = 8): Promise<
             res();
           }
         });
-        ctx.drawImage(v, 0, 0, w, h);
-        thumbs.push(c.toDataURL('image/jpeg', 0.6));
+        if (v.readyState >= 2) {
+          ctx.drawImage(v, 0, 0, w, h);
+          thumbs.push(c.toDataURL('image/jpeg', 0.55));
+        }
       }
 
       window.clearTimeout(failTimer);

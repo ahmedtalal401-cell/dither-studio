@@ -3,6 +3,122 @@ import type { Preset } from '../types/studio';
 
 export const BUILTIN_PRESETS: Preset[] = [
   {
+    id: 'pre-bw-classic',
+    name: 'Black & White',
+    category: 'Classic',
+    description: 'Pure 1-bit high-contrast Floyd–Steinberg black and white.',
+    builtin: true,
+    paletteId: 'pal-mac-1bit',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ed-floyd-steinberg', {
+        params: { scale: 2, strength: 1.0, threshold: 128, brightness: 4, contrast: 28, gamma: 1.0, noise: 0, levels: 2, colorMode: 'palette', serpentine: true, seed: 1 },
+      }),
+    ],
+  },
+  {
+    id: 'pre-gameboy',
+    name: 'Game Boy',
+    category: 'Retro',
+    description: 'Iconic 4-shade DMG olive LCD screen with chunky Bayer dithering.',
+    builtin: true,
+    paletteId: 'pal-gameboy-dmg',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ord-bayer-4', {
+        params: { scale: 3, spread: 102, threshold: 126, brightness: 4, contrast: 20, gamma: 1.0, angle: 0, offsetX: 0, offsetY: 0, levels: 4, colorMode: 'palette' },
+      }),
+    ],
+  },
+  {
+    id: 'pre-nokia',
+    name: 'Nokia 3310',
+    category: 'Retro',
+    description: 'Classic 2-tone green-grey monochrome mobile LCD matrix.',
+    builtin: true,
+    paletteId: 'pal-nokia-3310',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ed-atkinson', {
+        params: { scale: 3, strength: 1.0, threshold: 124, brightness: 6, contrast: 32, gamma: 1.0, noise: 0, levels: 2, colorMode: 'palette', serpentine: true, seed: 3 },
+      }),
+    ],
+  },
+  {
+    id: 'pre-sega',
+    name: 'Sega Genesis',
+    category: 'Retro',
+    description: 'Crisp 16-bit Mega Drive Bayer crosshatch dithering with bold colors.',
+    builtin: true,
+    paletteId: 'pal-sega-genesis',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ord-bayer-4', {
+        params: { scale: 2, spread: 96, threshold: 128, brightness: 2, contrast: 18, gamma: 1.0, angle: 0, offsetX: 0, offsetY: 0, levels: 4, colorMode: 'palette' },
+      }),
+      createEffectInstance('gl-scanlines', {
+        opacity: 0.25,
+        params: { intensity: 0.35, spacing: 3, thickness: 0.4, darkness: 0.45 },
+      }),
+    ],
+  },
+  {
+    id: 'pre-newspaper',
+    name: 'Newspaper',
+    category: 'Print',
+    description: 'Classic rotary halftone dot screen on warm newsprint stock.',
+    builtin: true,
+    paletteId: 'pal-newsprint',
+    usePalette: true,
+    stack: [
+      createEffectInstance('pat-circle-halftone', {
+        params: { cellSize: 7, angle: 45, density: 1.12, brightness: 4, contrast: 28, threshold: 128, softness: 0.08, invert: false, colorMode: 'duotone' },
+      }),
+    ],
+  },
+  {
+    id: 'pre-mac-1bit',
+    name: 'Macintosh 1-Bit',
+    category: 'Classic',
+    description: 'Crisp early desktop bitmap look using classic Atkinson error diffusion.',
+    builtin: true,
+    paletteId: 'pal-mac-1bit',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ed-atkinson', {
+        params: { scale: 2, strength: 1.0, threshold: 126, brightness: 6, contrast: 24, gamma: 1.0, noise: 0, levels: 2, colorMode: 'palette', serpentine: true, seed: 1 },
+      }),
+    ],
+  },
+  {
+    id: 'pre-cga-retro',
+    name: 'CGA Computer',
+    category: 'Retro',
+    description: 'Vintage 4-color cyan & magenta ordered computer display.',
+    builtin: true,
+    paletteId: 'pal-cga-cool',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ord-bayer-2', {
+        params: { scale: 3, spread: 112, threshold: 128, brightness: 0, contrast: 22, gamma: 1.0, angle: 0, offsetX: 0, offsetY: 0, levels: 4, colorMode: 'palette' },
+      }),
+    ],
+  },
+  {
+    id: 'pre-bayer-bw',
+    name: 'Bayer Monochrome',
+    category: 'Classic',
+    description: 'Architectural 8×8 ordered black-and-white halftone raster.',
+    builtin: true,
+    paletteId: 'pal-mono',
+    usePalette: true,
+    stack: [
+      createEffectInstance('ord-bayer-8', {
+        params: { scale: 2, spread: 92, threshold: 128, brightness: 2, contrast: 22, gamma: 1.0, angle: 0, offsetX: 0, offsetY: 0, levels: 2, colorMode: 'palette' },
+      }),
+    ],
+  },
+  {
     id: 'pre-editorial-atkinson',
     name: 'Editorial Atkinson',
     category: 'Print',

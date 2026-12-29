@@ -1,5 +1,6 @@
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 import JSZip from 'jszip';
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { runEffectPipeline } from '../engine/core/pipeline';
 import { vectorizeImageDataToSvg } from '../engine/vector/svgExport';
 import type { EffectInstance, ExportOptions, Keyframe } from '../types/studio';
@@ -180,15 +181,19 @@ export async function exportPngSequenceZip(
   fps: number,
   baseName: string,
   onProgress: (pct: number) => void,
-  isCancelled: () => boolean
+  isCancelled: () => boolean,
+  imageFormat: 'png' | 'jpeg' = 'png',
+  quality = 0.92
 ): Promise<Blob> {
   const zip = new JSZip();
   const duration = Math.max(0.1, endTime - startTime);
-  const frameCount = Math.max(2, Math.round(duration * fps));
+  const frameCount = Math.max(1, Math.round(duration * fps));
+  const mime = imageFormat === 'jpeg' ? 'image/jpeg' : 'image/png';
+  const ext = imageFormat === 'jpeg' ? 'jpg' : 'png';
 
   for (let i = 0; i < frameCount; i++) {
     if (isCancelled()) throw new Error('Export cancelled');
-    const t = startTime + (i / frameCount) * duration;
+    const t = frameCount === 1 ? startTime : startTime + (i / (frameCount - 1)) * duration;
     const src = await getSourceFrameAtTime(t);
     const outBytes = runEffectPipeline(src.data, src.width, src.height, {
       stack,
@@ -197,16 +202,184 @@ export async function exportPngSequenceZip(
       time: t,
       shouldCancel: isCancelled,
     });
-    const canvas = imageDataToCanvas(new ImageData(new Uint8ClampedArray(outBytes), src.width, src.height), src.width, src.height, true, '#000000');
+    const canvas = imageDataToCanvas(
+      new ImageData(new Uint8ClampedArray(outBytes), src.width, src.height),
+      src.width,
+      src.height,
+      imageFormat === 'png',
+      '#000000'
+    );
     const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error(`${ext.toUpperCase()} encode failed`))),
+        mime,
+        quality
+      );
     });
-    zip.file(`${baseName}_${String(i + 1).padStart(4, '0')}.png`, blob);
+    zip.file(`${baseName}_${String(i + 1).padStart(4, '0')}.${ext}`, blob);
     onProgress((i + 1) / frameCount);
     await new Promise((r) => setTimeout(r, 0));
   }
 
   return await zip.generateAsync({ type: 'blob' });
+}
+
+/** Real client-side H.264 MP4 export via WebCodecs + mp4-muxer, with MediaRecorder MP4 fallback. */
+export async function exportMp4Animation(
+  getSourceFrameAtTime: (time: number) => Promise<ImageData>,
+  stack: EffectInstance[],
+  paletteColors: string[],
+  keyframes: Keyframe[],
+  startTime: number,
+  endTime: number,
+  fps: number,
+  onProgress: (pct: number) => void,
+  isCancelled: () => boolean
+): Promise<Blob> {
+  const first = await getSourceFrameAtTime(startTime);
+  // H.264 requires even dimensions
+  const width = Math.max(2, first.width & ~1);
+  const height = Math.max(2, first.height & ~1);
+  const safeFps = Math.max(1, Math.min(60, Math.round(fps)));
+  const duration = Math.max(0.1, endTime - startTime);
+  const frameCount = Math.max(2, Math.round(duration * safeFps));
+
+  const canUseWebCodecs = typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+
+  if (canUseWebCodecs) {
+    const codecCandidates = ['avc1.4d002a', 'avc1.42001f', 'avc1.640028', 'avc1.42e01e'];
+    let supportedCodec: string | null = null;
+    for (const codec of codecCandidates) {
+      try {
+        const res = await VideoEncoder.isConfigSupported({
+          codec,
+          width,
+          height,
+          bitrate: 5_000_000,
+          framerate: safeFps,
+        });
+        if (res.supported) {
+          supportedCodec = codec;
+          break;
+        }
+      } catch {
+        // Try next codec profile
+      }
+    }
+
+    if (supportedCodec) {
+      const target = new ArrayBufferTarget();
+      const muxer = new Muxer({
+        target,
+        video: {
+          codec: 'avc',
+          width,
+          height,
+        },
+        fastStart: 'in-memory',
+      });
+
+      let encoderError: Error | null = null;
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: (err) => { encoderError = err instanceof Error ? err : new Error(String(err)); },
+      });
+
+      encoder.configure({
+        codec: supportedCodec,
+        width,
+        height,
+        bitrate: Math.min(12_000_000, Math.max(2_000_000, width * height * safeFps * 0.14)),
+        framerate: safeFps,
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d')!;
+      const frameDurationUs = Math.round(1_000_000 / safeFps);
+
+      for (let i = 0; i < frameCount; i++) {
+        if (isCancelled()) {
+          encoder.close();
+          throw new Error('Export cancelled');
+        }
+        if (encoderError) {
+          encoder.close();
+          throw encoderError;
+        }
+        const t = startTime + (i / Math.max(1, frameCount - 1)) * duration;
+        const src = i === 0 ? first : await getSourceFrameAtTime(t);
+        const outBytes = runEffectPipeline(src.data, src.width, src.height, {
+          stack,
+          paletteColors,
+          keyframes,
+          time: t,
+          shouldCancel: isCancelled,
+        });
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(outBytes), src.width, src.height), 0, 0);
+
+        const timestampUs = Math.round(i * frameDurationUs);
+        const vf = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs });
+        encoder.encode(vf, { keyFrame: i % safeFps === 0 });
+        vf.close();
+
+        onProgress((i + 1) / frameCount);
+        if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
+      }
+
+      await encoder.flush();
+      encoder.close();
+      if (encoderError) throw encoderError;
+      muxer.finalize();
+      return new Blob([target.buffer], { type: 'video/mp4' });
+    }
+  }
+
+  // Fallback: MediaRecorder MP4 (supported on Safari & newer Chromium builds)
+  const mp4Mimes = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4'];
+  const mime = mp4Mimes.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m));
+  if (!mime) {
+    throw new Error('MP4 (H.264) encoding is not supported in this browser. Try WebM, GIF, or Stills ZIP.');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  const stream = canvas.captureStream(safeFps);
+  const chunks: Blob[] = [];
+  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5_000_000 });
+  recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+
+  const done = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/mp4' }));
+    recorder.onerror = () => reject(new Error('MP4 recorder error'));
+  });
+
+  recorder.start();
+  const frameDelay = Math.max(16, Math.round(1000 / safeFps));
+  for (let i = 0; i < frameCount; i++) {
+    if (isCancelled()) {
+      recorder.stop();
+      throw new Error('Export cancelled');
+    }
+    const t = startTime + (i / Math.max(1, frameCount - 1)) * duration;
+    const src = i === 0 ? first : await getSourceFrameAtTime(t);
+    const outBytes = runEffectPipeline(src.data, src.width, src.height, {
+      stack,
+      paletteColors,
+      keyframes,
+      time: t,
+      shouldCancel: isCancelled,
+    });
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(outBytes), src.width, src.height), 0, 0);
+    onProgress((i + 1) / frameCount);
+    await new Promise((r) => setTimeout(r, frameDelay));
+  }
+
+  recorder.stop();
+  return await done;
 }
 
 export async function exportWebMAnimation(

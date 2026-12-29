@@ -16,6 +16,7 @@ import { TopBar } from './components/TopBar';
 import { runEffectPipeline } from './engine/core/pipeline';
 import { copyImageDataToClipboard } from './services/exportService';
 import {
+  captureVideoFrameSync,
   extractImageDataFromUrl,
   extractVideoFrame,
   loadFileAsAsset,
@@ -51,12 +52,19 @@ export default function App() {
 
   const sourceCacheRef = useRef<{ url: string; scale: number; data: ImageData } | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const workerBusyRef = useRef(false);
+  const pendingReqRef = useRef<RenderRequest | null>(null);
+  const isPlayingRef = useRef(false);
   const jobIdRef = useRef(0);
   const renderStartRef = useRef(0);
   const [videoReadyTick, setVideoReadyTick] = useState(0);
   const handleVideoReady = useCallback(() => {
     setVideoReadyTick((t) => t + 1);
   }, []);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
   // Sync theme attribute on mount/change
   useEffect(() => {
@@ -76,29 +84,100 @@ export default function App() {
       });
       worker.onmessage = (e: MessageEvent<RenderResponse>) => {
         const { jobId, width, height, buffer } = e.data;
-        if (jobId !== jobIdRef.current) return; // Discard stale frame
-        const outCanvas = outputCanvasRef.current;
-        if (outCanvas) {
-          if (outCanvas.width !== width || outCanvas.height !== height) {
-            outCanvas.width = width;
-            outCanvas.height = height;
+        workerBusyRef.current = false;
+
+        // During live playback, always paint completed frames instead of discarding them
+        if (isPlayingRef.current || jobId === jobIdRef.current) {
+          const outCanvas = outputCanvasRef.current;
+          if (outCanvas) {
+            if (outCanvas.width !== width || outCanvas.height !== height) {
+              outCanvas.width = width;
+              outCanvas.height = height;
+            }
+            const ctx = outCanvas.getContext('2d');
+            if (ctx) {
+              ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
+            }
           }
-          const ctx = outCanvas.getContext('2d');
-          if (ctx) {
-            ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
-          }
+          setRendering(false, Math.max(1, Math.round(performance.now() - renderStartRef.current)));
         }
-        setRendering(false, Math.max(1, Math.round(performance.now() - renderStartRef.current)));
+
+        // Immediately dispatch queued latest frame if one arrived while busy
+        if (pendingReqRef.current && workerRef.current) {
+          const next = pendingReqRef.current;
+          pendingReqRef.current = null;
+          workerBusyRef.current = true;
+          renderStartRef.current = performance.now();
+          workerRef.current.postMessage(next, [next.buffer]);
+        }
       };
       workerRef.current = worker;
       return () => {
         worker.terminate();
         workerRef.current = null;
+        workerBusyRef.current = false;
+        pendingReqRef.current = null;
       };
     } catch {
       workerRef.current = null;
     }
   }, [setRendering]);
+
+  // Dispatch a frame to the worker with latest-wins backpressure
+  const submitRenderFrame = useCallback(
+    (src: ImageData, time: number, skipOriginalIfHidden = false) => {
+      const st = useEditorStore.getState();
+      const orig = originalCanvasRef.current;
+      if (orig && (!skipOriginalIfHidden || st.canvas.showOriginal || st.canvas.showSplit)) {
+        if (orig.width !== src.width || orig.height !== src.height) {
+          orig.width = src.width;
+          orig.height = src.height;
+        }
+        orig.getContext('2d')?.putImageData(src, 0, 0);
+      }
+
+      const jobId = ++jobIdRef.current;
+      if (workerRef.current) {
+        const copy = src.data.slice();
+        const req: RenderRequest = {
+          jobId,
+          width: src.width,
+          height: src.height,
+          buffer: copy.buffer as ArrayBuffer,
+          stack: st.stack,
+          paletteColors: st.palette.colors,
+          keyframes: st.keyframes,
+          time,
+        };
+        if (workerBusyRef.current) {
+          pendingReqRef.current = req;
+        } else {
+          workerBusyRef.current = true;
+          renderStartRef.current = performance.now();
+          if (!isPlayingRef.current) setRendering(true);
+          workerRef.current.postMessage(req, [req.buffer]);
+        }
+      } else {
+        const t0 = performance.now();
+        const out = runEffectPipeline(src.data, src.width, src.height, {
+          stack: st.stack,
+          paletteColors: st.palette.colors,
+          keyframes: st.keyframes,
+          time,
+        });
+        const outCanvas = outputCanvasRef.current;
+        if (outCanvas) {
+          if (outCanvas.width !== src.width || outCanvas.height !== src.height) {
+            outCanvas.width = src.width;
+            outCanvas.height = src.height;
+          }
+          outCanvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(out), src.width, src.height), 0, 0);
+        }
+        setRendering(false, Math.max(1, Math.round(performance.now() - t0)));
+      }
+    },
+    [setRendering]
+  );
 
   // Fit canvas to viewport helper
   const fitCanvas = useCallback(() => {
@@ -140,69 +219,27 @@ export default function App() {
     return data;
   }, []);
 
-  // Main render trigger (debounced lightly for smooth slider dragging)
+  // Main render trigger when PAUSED (or when editing effects/palette/scrubbing)
   useEffect(() => {
-    if (!asset) return;
+    if (!asset || isPlaying) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         const src = await getPreviewSourceData(previewScale);
         if (!src || cancelled) return;
-
-        // Paint original canvas for comparison slider
-        const orig = originalCanvasRef.current;
-        if (orig) {
-          if (orig.width !== src.width || orig.height !== src.height) {
-            orig.width = src.width;
-            orig.height = src.height;
-          }
-          orig.getContext('2d')?.putImageData(src, 0, 0);
-        }
-
-        const jobId = ++jobIdRef.current;
-        renderStartRef.current = performance.now();
-        setRendering(true);
-
-        if (workerRef.current) {
-          const copy = src.data.slice();
-          const req: RenderRequest = {
-            jobId,
-            width: src.width,
-            height: src.height,
-            buffer: copy.buffer as ArrayBuffer,
-            stack,
-            paletteColors: palette.colors,
-            keyframes,
-            time: playheadTime,
-          };
-          workerRef.current.postMessage(req, [req.buffer]);
-        } else {
-          const out = runEffectPipeline(src.data, src.width, src.height, {
-            stack,
-            paletteColors: palette.colors,
-            keyframes,
-            time: playheadTime,
-          });
-          const outCanvas = outputCanvasRef.current;
-          if (outCanvas) {
-            outCanvas.width = src.width;
-            outCanvas.height = src.height;
-            outCanvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(out), src.width, src.height), 0, 0);
-          }
-          setRendering(false, Math.max(1, Math.round(performance.now() - renderStartRef.current)));
-        }
+        submitRenderFrame(src, playheadTime, false);
       } catch {
         setRendering(false);
       }
-    }, isPlaying ? 0 : 24);
+    }, 24);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [asset, stack, palette, keyframes, playheadTime, previewScale, isPlaying, videoReadyTick, getPreviewSourceData, setRendering]);
+  }, [asset, stack, palette, keyframes, playheadTime, previewScale, isPlaying, videoReadyTick, getPreviewSourceData, submitRenderFrame, setRendering]);
 
-  // Animation / native video playback loop
+  // Smooth dedicated live playback loop (zero React thrashing, zero cancelled worker frames)
   useEffect(() => {
     const video = videoRef.current;
     const activeAsset = useEditorStore.getState().asset;
@@ -212,18 +249,25 @@ export default function App() {
     }
 
     let raf = 0;
+    let alive = true;
     let lastTs = performance.now();
+    let lastPlayheadSync = 0;
+    let lastVideoTime = -1;
+    let imgTime = useEditorStore.getState().playheadTime;
 
     if (activeAsset?.kind === 'video' && video) {
       const st = useEditorStore.getState();
+      const startT = Math.max(0, st.animation.startTime);
+      const maxT = Math.max(startT + 0.1, st.animation.endTime || st.animation.duration);
       video.playbackRate = Math.max(0.25, Math.min(4, st.animation.playbackSpeed));
-      if (video.currentTime < st.animation.startTime || video.currentTime >= (st.animation.endTime || st.animation.duration)) {
-        try { video.currentTime = st.animation.startTime; } catch { /* ignore */ }
+      if (video.currentTime < startT || video.currentTime >= maxT) {
+        try { video.currentTime = startT; } catch { /* ignore */ }
       }
       video.play().catch(() => { /* ignore autoplay block */ });
     }
 
     const tick = (ts: number) => {
+      if (!alive) return;
       const dt = Math.min(0.1, (ts - lastTs) / 1000);
       lastTs = ts;
       const st = useEditorStore.getState();
@@ -231,12 +275,15 @@ export default function App() {
       const maxT = Math.max(startT + 0.1, st.animation.endTime || st.animation.duration);
 
       if (st.asset?.kind === 'video' && video) {
-        video.playbackRate = Math.max(0.25, Math.min(4, st.animation.playbackSpeed));
+        const rate = Math.max(0.25, Math.min(4, st.animation.playbackSpeed));
+        if (Math.abs(video.playbackRate - rate) > 0.01) video.playbackRate = rate;
+
         const cur = video.currentTime;
         if (cur >= maxT || video.ended) {
           if (st.animation.loop) {
             try { video.currentTime = startT; } catch { /* ignore */ }
             video.play().catch(() => {});
+            lastVideoTime = -1;
             st.setPlayheadTime(startT);
           } else {
             video.pause();
@@ -245,30 +292,52 @@ export default function App() {
             return;
           }
         } else {
-          st.setPlayheadTime(cur);
+          // Adaptive resolution during live playback so even 1080p/4K videos stay silky smooth
+          if (video.readyState >= 2 && video.videoWidth > 0 && Math.abs(cur - lastVideoTime) > 0.004) {
+            lastVideoTime = cur;
+            const maxDim = Math.max(video.videoWidth, video.videoHeight);
+            const liveScale = Math.min(st.canvas.previewScale, 540 / maxDim);
+            const frame = captureVideoFrameSync(video, Math.max(0.2, liveScale));
+            if (frame) {
+              submitRenderFrame(frame, cur, true);
+            }
+          }
+          // Throttle timeline UI timecode updates to ~15Hz
+          if (ts - lastPlayheadSync > 66) {
+            lastPlayheadSync = ts;
+            st.setPlayheadTime(cur);
+          }
         }
-      } else {
-        const next = st.playheadTime + dt * st.animation.playbackSpeed;
-        if (next >= maxT) {
+      } else if (st.asset?.kind === 'image') {
+        imgTime += dt * st.animation.playbackSpeed;
+        if (imgTime >= maxT) {
           if (st.animation.loop) {
-            st.setPlayheadTime(startT);
+            imgTime = startT;
           } else {
             st.setPlayheadTime(maxT);
             st.setIsPlaying(false);
             return;
           }
-        } else {
-          st.setPlayheadTime(next);
+        }
+        const cached = sourceCacheRef.current;
+        if (cached && cached.url === st.asset.srcUrl) {
+          submitRenderFrame(cached.data, imgTime, true);
+        }
+        if (ts - lastPlayheadSync > 66) {
+          lastPlayheadSync = ts;
+          st.setPlayheadTime(imgTime);
         }
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => {
+      alive = false;
       cancelAnimationFrame(raf);
+      pendingReqRef.current = null;
       if (video && !video.paused) video.pause();
     };
-  }, [isPlaying]);
+  }, [isPlaying, submitRenderFrame]);
 
   // Full-resolution render helper for Export & Clipboard
   const getFullResRendered = useCallback(async (): Promise<ImageData | null> => {

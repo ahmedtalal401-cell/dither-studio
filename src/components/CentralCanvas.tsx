@@ -122,7 +122,7 @@ export function CentralCanvas({
       }}
       onDrop={handleDrop}
     >
-      {/* Mounted off-screen (never display:none) so browsers decode frames immediately */}
+      {/* Kept inside viewport with tiny size & near-zero opacity so hardware decoders never throttle */}
       <video
         key={asset?.kind === 'video' ? asset.srcUrl : 'no-video'}
         ref={videoRef}
@@ -133,7 +133,8 @@ export function CentralCanvas({
         onLoadedData={onVideoReady}
         onCanPlay={onVideoReady}
         onSeeked={onVideoReady}
-        className="pointer-events-none fixed -left-[9999px] top-0 h-px w-px opacity-0"
+        onPlay={onVideoReady}
+        className="pointer-events-none fixed bottom-0 right-0 -z-10 h-[2px] w-[2px] opacity-[0.01]"
       />
 
       {/* Unobstructed Gallery Canvas */}
