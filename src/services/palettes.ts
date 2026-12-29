@@ -1,0 +1,118 @@
+import type { Palette } from '../types/studio';
+
+export const BUILTIN_PALETTES: Palette[] = [
+  {
+    id: 'pal-mono',
+    name: 'Monochrome Ink',
+    category: 'Classic',
+    builtin: true,
+    colors: ['#0d0e11', '#f4f3ef'],
+  },
+  {
+    id: 'pal-mono-4',
+    name: 'Quad Grayscale',
+    category: 'Classic',
+    builtin: true,
+    colors: ['#0d0e11', '#525761', '#a7adb7', '#f4f3ef'],
+  },
+  {
+    id: 'pal-phosphor-green',
+    name: 'Green Phosphor',
+    category: 'Terminal',
+    builtin: true,
+    colors: ['#06130a', '#0f4722', '#26a653', '#9bf0b4'],
+  },
+  {
+    id: 'pal-amber-crt',
+    name: 'Amber Terminal',
+    category: 'Terminal',
+    builtin: true,
+    colors: ['#140c03', '#5c3108', '#cc7a14', '#ffd078'],
+  },
+  {
+    id: 'pal-pocket-sage',
+    name: 'Handheld Sage',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#0f2616', '#2e5932', '#7ba359', '#d2e0a4'],
+  },
+  {
+    id: 'pal-vintage-mac',
+    name: 'Vintage Paper',
+    category: 'Print',
+    builtin: true,
+    colors: ['#171412', '#e8dfd1'],
+  },
+  {
+    id: 'pal-cga-cool',
+    name: 'Vintage Computer',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#11131a', '#2fc4d6', '#d645a8', '#f2f4f8'],
+  },
+  {
+    id: 'pal-arcade-8',
+    name: 'Arcade 8',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#12101a', '#352a66', '#d93848', '#f28b30', '#f7df52', '#35b874', '#3aa1d8', '#f7f3e8'],
+  },
+  {
+    id: 'pal-retro-rgb',
+    name: 'Retro RGB',
+    category: 'Retro',
+    builtin: true,
+    colors: ['#0c0d10', '#e63946', '#2a9d4f', '#3a7bd5', '#f4f4f6'],
+  },
+  {
+    id: 'pal-warm-sunset',
+    name: 'Warm Sunset',
+    category: 'Editorial',
+    builtin: true,
+    colors: ['#1f1022', '#6b1d3d', '#c9433b', '#f28c38', '#f9d678'],
+  },
+  {
+    id: 'pal-pastel-riso',
+    name: 'Pastel Risograph',
+    category: 'Print',
+    builtin: true,
+    colors: ['#242038', '#ff788d', '#ffd670', '#70d6ff', '#f7f4ea'],
+  },
+  {
+    id: 'pal-synthwave',
+    name: 'Synthwave Dusk',
+    category: 'Moody',
+    builtin: true,
+    colors: ['#11081f', '#3d155f', '#b5179e', '#ff5da2', '#4cc9f0'],
+  },
+  {
+    id: 'pal-neon-tokyo',
+    name: 'Neon Night',
+    category: 'Moody',
+    builtin: true,
+    colors: ['#0a0912', '#261c47', '#ec4899', '#22d3ee', '#fef08a'],
+  },
+  {
+    id: 'pal-earth',
+    name: 'Earth Tones',
+    category: 'Editorial',
+    builtin: true,
+    colors: ['#1e1814', '#594236', '#9e6c4a', '#c9a67d', '#ebe3d5'],
+  },
+  {
+    id: 'pal-blueprint',
+    name: 'Architectural Cyan',
+    category: 'Print',
+    builtin: true,
+    colors: ['#0d2442', '#1d4d82', '#68a4db', '#edf4fc'],
+  },
+  {
+    id: 'pal-crimson-press',
+    name: 'Two-Tone Press',
+    category: 'Print',
+    builtin: true,
+    colors: ['#18161a', '#c92a2a', '#f2ece1'],
+  },
+];
+
+export const DEFAULT_PALETTE: Palette = BUILTIN_PALETTES[4]; // Handheld Sage or let's pick Vintage Paper? Let's use Arcade / Warm Sunset or Mono!

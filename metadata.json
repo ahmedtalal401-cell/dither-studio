@@ -1,0 +1,6 @@
+{
+  "name": "Dither Studio",
+  "description": "A professional browser-based creative dithering, halftone, glitch, vector export, and animation workstation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
